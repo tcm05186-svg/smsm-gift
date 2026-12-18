@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>باقة الزنبق والفراشة الزرقاء</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#050505;color:#f4dbe4;font-family:system-ui,"Segoe UI",Tahoma,sans-serif}
+body{display:flex;flex-direction:column}
+main{flex:1;min-height:0;position:relative}
+canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#msg{position:absolute;top:45%;width:100%;text-align:center;pointer-events:none}
+#gate{position:absolute;inset:0;z-index:2;display:none;flex-direction:column;align-items:center;justify-content:center;gap:.7rem;background:#050505;border:0;color:inherit;font:inherit;font-size:1.4rem;cursor:pointer}
+#gate small{font-size:.95rem;opacity:.6}
+#gate:focus-visible{outline:2px solid #78deff;outline-offset:-8px}
+</style>
+</head>
+<body>
+<main><canvas id="c" aria-label="باقة زنبق وورد دوارة مع فراشة زرقاء"></canvas><p id="msg">جارٍ بناء الباقة…</p><button id="gate">المس الشاشة للبدء<small>فيه موسيقى، ارفع الصوت</small></button></main>
+<script>
+const USERNAME="halilcolak.dev",LOOP=11,INTRO=4;
+const {sin,cos,exp,abs,min,max,sqrt,floor,round,ceil,sign,atan2,hypot,PI}=Math;
+const TAU=2*PI,GOLD=PI*(3-sqrt(5)),D=[0,-.45,0],RAD=PI/180;
+const clamp=(x,a=0,b=1)=>x<a?a:x>b?b:x;
+const ss=(a,b,x)=>{x=clamp((x-a)/(b-a));return x*x*(3-2*x)};
+const add=(...v)=>v.reduce((a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]]);
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]];
+const mul=(a,k)=>[a[0]*k,a[1]*k,a[2]*k];
+const mix=(a,b,t)=>add(a,mul(sub(b,a),t));
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const norm=a=>mul(a,1/(hypot(a[0],a[1],a[2])||1));
+const lin=(a,b,n)=>Array.from({length:n},(_,i)=>n>1?a+(b-a)*i/(n-1):a);
+const dir=(p,a)=>[sin(p)*sin(a),cos(p),sin(p)*cos(a)];
+const tf=(f,p)=>add(mul(f[0],p[0]),mul(f[1],p[1]),mul(f[2],p[2]));
+const mv=(m,v)=>[m[0]*v[0]+m[1]*v[1]+m[2]*v[2],m[3]*v[0]+m[4]*v[1]+m[5]*v[2],m[6]*v[0]+m[7]*v[1]+m[8]*v[2]];
+const R2=(i,j)=>(i*.7548776662+j*.569840291)%1;
+function interp(x,xs,ys){
+  if(x<=xs[0])return ys[0];
+  for(let i=1;i<xs.length;i++)if(x<=xs[i])return ys[i-1]+(ys[i]-ys[i-1])*(x-xs[i-1])/(xs[i]-xs[i-1]);
+  return ys[ys.length-1];
+}
+function rng(a){
+  const r=()=>{a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+  r.u=(l,h)=>l+(h-l)*r();
+  r.n=()=>sqrt(-2*Math.log(1-r()))*cos(TAU*r());
+  r.v=()=>norm([r.n(),r.n(),r.n()]);
+  return r;
+}
+function frame(a,spin){
+  const s0=norm(cross(abs(a[1])>.9?[0,0,1]:[0,1,0],a)),o=cross(s0,a),c=cos(spin),s=sin(spin);
+  return [add(mul(s0,c),mul(o,s)),a,add(mul(o,c),mul(s0,-s))];
+}
+const bez=(p,n)=>lin(0,1,n).map(t=>add(mul(p[0],(1-t)**3),mul(p[1],3*t*(1-t)**2),mul(p[2],3*t*t*(1-t)),mul(p[3],t**3)));
+const resample=(p,n)=>lin(0,p.length-1,n).map(x=>{const i=min(floor(x),p.length-2);return mix(p[i],p[i+1],x-i)});
+const plen=p=>p.slice(1).reduce((s,q,i)=>s+hypot(...sub(q,p[i])),0);
+
+/* ───── بناء النقاط: كل نقطة 12 قيمة (هندسة 0-7، لون 8-10، مادة 11) ───── */
+let buf=[],ord=[],chunks=[],L=[],wing=[],body,fly;
+function put(g,c,m,o){for(let i=0;i<8;i++)buf.push(g[i]||0);buf.push(c[0],c[1],c[2],m);ord.push(o)}
+function seal(o={}){
+  const n=ord.length;
+  if(n){
+    const cnt=new Int32Array(2049),d=new Float32Array(n*12),b=ord.map(v=>min(2047,floor(v*2048)));
+    for(const k of b)cnt[k+1]++;
+    for(let k=1;k<2049;k++)cnt[k]+=cnt[k-1];
+    b.forEach((k,i)=>{const j=cnt[k]++*12;for(let f=0;f<12;f++)d[j+f]=buf[i*12+f]});
+    let {c,r}=o;
+    if(!c){
+      const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];
+      for(let i=0;i<n*12;i+=12)for(let k=0;k<3;k++){lo[k]=min(lo[k],d[i+k]);hi[k]=max(hi[k],d[i+k])}
+      c=mul(add(lo,hi),.5);r=0;
+      for(let i=0;i<n*12;i+=12)r=max(r,hypot(d[i]-c[0],d[i+1]-c[1],d[i+2]-c[2]));
+    }
+    chunks.push({t:0,axis:[0,0,0],hid:-1,...o,c,r,d,n,paper:d[11]==5});
+  }
+  buf=[];ord=[];
+}
+function grid(R,C,f){const P=[];for(let i=0;i<R;i++)for(let j=0;j<C;j++)P.push(f(i,j));return P}
+function emit(P,R,C,i0,i1,j0,j1,col,m,keep){
+  for(let i=i0;i<i1;i++)for(let j=j0;j<j1;j++){
+    if(keep&&!keep(i,j))continue;
+    const k=i*C+j,N=norm(cross(sub(P[k+(i<R-1?C:0)],P[k-(i?C:0)]),sub(P[k+(j<C-1?1:0)],P[k-(j?1:0)])));
+    put([...P[k],...N],col(i,j),m,R2(i,j));
+  }
+}
+const sheet=(R,C,pos,col,m)=>emit(grid(R,C,pos),R,C,0,R,0,C,col,m);
+function tube(path,prof,sp,col,m){
+  const n=max(3,floor(plen(path)/sp)),c=resample(path,n);
+  const r=lin(0,1,n).map(t=>interp(t,lin(0,1,prof.length),prof)),M=max(6,floor(TAU*max(...r)/sp));
+  for(let i=0;i<n;i++){
+    const T=norm(sub(c[min(i+1,n-1)],c[max(i-1,0)])),S=norm(cross(T,[.31,.22,.92])),U=cross(S,T);
+    for(let j=0;j<M;j++){const a=TAU*j/M,N=add(mul(S,cos(a)),mul(U,sin(a)));put([...add(c[i],mul(N,r[i])),...N],col,m,R2(i,j))}
+  }
+}
+function surf(s,v,w,wp){
+  const shape=max(sin(PI*(.07+.93*s)**.95),0)**.8,wave=17*s+wp+1.2*sign(v);
+  return {shape,
+    lift:(.17*v*v-.055*exp(-((v/.16)**2)))*shape*w/.29+.05*sin(wave)*abs(v)**2.5*shape,
+    tv:-(.8*v+.55*sign(v)*exp(-(((abs(v)-.12)/.14)**2))+.1*sin(v*30)*(1-v*v)),
+    ts:-.48*cos(wave)*abs(v)**2.5};
+}
+function petalColor(s,v){
+  const W_=[255,242,248],deep=[214,14,100];
+  const edge=.8+.06*sin(23*s+2*sign(v))-.22*ss(.55,1,s);
+  const blush=ss(edge+.14,edge-.4,abs(v))*(.25+.75*ss(1.04,.62,s));
+  let c=mix(W_,[250,98,168],blush);
+  c=mix(c,deep,.8*exp(-((v/(.46-.22*s))**2))*ss(1.02,.5,s));
+  c=mix(c,deep,.2*(.5+.5*cos(v*30*(1-.15*s)))**3*blush);
+  c=mix(c,W_,.28*exp(-((v/.055)**2))*ss(.95,.6,s));
+  c=mix(c,W_,.55*ss(.26,.1,s));
+  c=mix(c,[190,216,84],ss(.3,.12,s)*exp(-((v/.3)**2)));
+  return mul(c,.6+.4*ss(0,.2,s));
+}
+
+function build(sp,coarse){
+  const r0=rng(4),lilies=[],roses=[];
+  for(const [count,polar,turn] of [[3,27,30],[6,70,0]])
+    for(let k=0;k<count;k++)lilies.push(dir((polar+r0.u(-3,3))*RAD,TAU*k/count+(turn+r0.u(-4,4))*RAD));
+  for(let i=0;i<9000;i++){
+    const v=r0.v();
+    if(v[1]>cos(93*RAD)&&lilies.every(l=>dot(v,l)<cos(.3))&&roses.every(o=>dot(v,o)<cos(.42)))roses.push(v);
+  }
+  /* ورق التغليف */
+  const A=floor(TAU*2.5/(sp*1.5)),S=floor(6.4/(sp*1.5)),stops=[0,.1,.16,.5,.78,1,1.2];
+  [[5,.2,0],[6,.75,.09]].forEach(([n,turn,gap],lay)=>{
+    const Q=[],Fo=[];
+    const P=grid(S,A,(i,j)=>{
+      const a=TAU*j/A,s=i/(S-1),w=abs((j/A*n+turn)%1*2-1),q=s*(.84+(.25-.05*lay)*w**1.2),f=sin(a*n*3+1.4*lay)+.5*sin(a*n*5+2);
+      let r=interp(q,stops,[.95,.42,.36,1.34,2.16,2.76,3.18])+gap*ss(.2,.8,q);
+      r*=1+.04*f*ss(.02,.35,q)*(1-.45*q)+.05*f*ss(.12,0,q);
+      Q.push(q);Fo.push(f);
+      return [r*sin(a),interp(q,stops,[-5.15,-4.42,-4.1,-2.1,-.8,.02,.52])-.1*lay*ss(.3,.9,q),r*cos(a)];
+    });
+    for(let y=0;y<14;y++)for(let x=0;x<24;x++){
+      const i0=floor(S*y/14),i1=floor(S*(y+1)/14),j0=floor(A*x/24),j1=floor(A*(x+1)/24);
+      emit(P,S,A,i0,i1,j0,j1,(i,j)=>{
+        const s=i/(S-1),k=i*A+j;
+        const c=mix([150,62,92],[246,164,184],clamp(.62+.1*Fo[k]+.22*ss(.35,1,s)-.45*exp(-(((Q[k]-.14)/.06)**2))));
+        return mix(c,[255,226,232],.75*ss(.975,.99,s));
+      },5,(i,j)=>{const p=P[i*A+j];return R2(i,j)*7%1<1.15*hypot(p[0],p[2])/2.9});
+      const mid=TAU*(j0+j1-1)/2/A,inner=Q[floor((i0+i1)/2)*A+floor((j0+j1)/2)]<.7;
+      seal({axis:inner?[sin(mid),0,cos(mid)]:[0,0,0],hid:-.15});
+    }
+  });
+  /* الشريط والعقدة */
+  const rs=coarse/1.5,RD=[176,120,124],RL=[255,236,226],front=[0,-4.2,.52];
+  const bn=floor(TAU*.5/rs),hn=max(6,floor(.34/rs)),H_=i=>-1+2*i/(hn-1);
+  sheet(hn,bn,(i,j)=>{const a=TAU*j/bn,r=.44+.03*cos(2.5*H_(i));return [r*sin(a),-4.22+.17*H_(i),r*cos(a)]},i=>mix(RD,RL,.8+.2*sin(H_(i)*9)),6);
+  for(const s of [-1,1])for(const [pts,num,wd,loop] of [
+    [[[0,0,0],[s*.85,.8,.16],[s*1.45,-.25,.2],[0,0,.1]],60,.17,1],
+    [[[0,0,.05],[s*.2,-.35,.22],[s*.28,-.75,.2],[s*.62,-1.22,.3]],40,.13,0]]){
+    const p=bez(pts,num),n=floor(plen(p)/rs),c=resample(p,n),V=max(6,floor(2*wd/rs)),v=j=>-1+2*j/(V-1);
+    sheet(n,V,(i,j)=>{
+      const t=i/(n-1),flat=norm(cross(sub(c[min(i+1,n-1)],c[max(i-1,0)]),[0,0,1]));
+      const w=wd*(.35+.65*ss(0,.3,t)*(loop?ss(1,.7,t):1));
+      return add(front,c[i],mul(norm(add(mul(flat,.75),[0,0,.66])),w*v(j)));
+    },(i,j)=>mix(RD,RL,clamp(.55+.45*abs(v(j))+.2*sin(5*i/(n-1)))),6);
+  }
+  const rb=rng(1);
+  for(let i=0;i<900;i++){const b=rb.v();put([b[0]*.13,front[1]+b[1]*.15,front[2]+.08+b[2]*.11,...b],RL,6,i*.618034%1)}
+  seal();
+  /* الأوراق */
+  const r1=rng(5),LD=[16,46,26],LL=[104,158,74],count=floor(TAU*2*1.56**2/(1.3*sp)**2),near=roses.map(()=>[]);
+  for(let i=0;i<count;i++){
+    const h=1-2*(i+.5)/count;
+    if(h<=-.37)continue;
+    const g=sqrt(1-h*h),d=[g*sin(GOLD*i),h,g*cos(GOLD*i)];
+    let best=-2,k=0;
+    roses.forEach((a,n)=>{const v=dot(d,a);if(v>best){best=v;k=n}});
+    if(best<cos(.2))near[k].push(d);
+  }
+  near.forEach((list,k)=>{
+    list.forEach((d,i)=>{
+      const t=atan2(d[0],d[2]),p=Math.acos(d[1]);
+      put([...add(D,mul(d,1.56)),...d],mul(mix(LD,LL,.28+.22*sin(9*t+14*p)*sin(17*p-4*t)),.6),4,i*.618034%1);
+    });
+    seal({axis:roses[k],hid:-.45});
+  });
+  for(let k=0;k<26;k++){
+    const ax=dir(r1.u(58,86)*RAD,TAU*(k+r1.u(-.3,.3))/26);
+    if(lilies.some(l=>dot(l,ax)>cos(.36)))continue;
+    let side=norm(cross(ax,[0,1,0]));
+    side=norm(add(side,mul(cross(ax,side),r1.u(-.5,.5))));
+    const back=cross(side,ax),len=r1.u(.95,1.25),w=r1.u(.13,.19),jit=r1.u(-.1,.1),n=max(8,floor(len/sp)),m=max(5,floor(2*w/sp));
+    const s=i=>i/(n-1),v=j=>-1+2*j/(m-1);
+    sheet(n,m,(i,j)=>add(D,mul(ax,1.45+len*s(i)),mul(side,w*max(sin(PI*s(i)**.8),0)**.8*v(j)),mul(back,.22*s(i)**2+.05*abs(v(j)))),
+      (i,j)=>mix(LD,LL,clamp(.35+.45*s(i)-.35*exp(-((v(j)/.22)**2))+jit)),4);
+    seal();
+  }
+  /* الورد الجوري */
+  const rsp=sp*.95;
+  for(const ax of roses){
+    const [light,dark]=r1()<.4?[[250,230,188],[146,98,56]]:[[244,150,150],[128,34,52]];
+    const f=frame(ax,r1.u(0,TAU)),o=add(D,mul(ax,1.6));
+    for(let k=0;k<17;k++){
+      const q=k/16,reach=.43*(.95+.22*q),span=1.35-.5*q,lean=(3+62*q**1.15)*RAD,rad=[];
+      const ns=max(6,floor(.75*reach/rsp)),nu=max(6,floor(2*span*.43*(.25+.75*q)/rsp)),s=i=>.25+.75*i/(ns-1);
+      const P=grid(ns,nu,(i,j)=>{
+        const u=-1+2*j/(nu-1),curl=.55*q*ss(.62,1,s(i)),e=1-.2*abs(u)**2.6,a=GOLD*k+u*span;
+        const R=.035+.11*q+reach*s(i)*e*sin(lean)*.8+.11*curl+.03*u*(1-.4*q);
+        rad.push(R);
+        return add(o,tf(f,[R*cos(a),reach*s(i)*e*cos(lean)*(1-.12*q)-.09*curl+.06*(1-q),R*sin(a)]));
+      });
+      emit(P,ns,nu,0,ns,0,nu,(i,j)=>{
+        const x=i*nu+j,p=norm(sub(P[x],D));
+        let cover=-1;
+        for(const l of lilies)cover=max(cover,dot(p,l));
+        const c=mix(dark,light,clamp(ss(.62,1,s(i))*(.85+.15*q)+.08*sin(k*2.1)));
+        return mul(c,(1-.28*ss(cos(.5),cos(.18),cover))*(1-.45*ss(.7,1.22,rad[x]/.43)));
+      },3);
+    }
+    seal({axis:ax,hid:-.6});
+  }
+  /* الزنابق */
+  const r2=rng(6),lp=sp*.85;
+  L=lilies.map(a=>({a,f:frame(a,r2.u(0,TAU)),o:add(D,mul(a,1.8)),size:r2.u(.95,1.06),off:r2.u(0,TAU)}));
+  L.forEach((l,li)=>{
+    for(let k=0;k<6;k++){
+      const kind=k%2,w=kind?.22:.33,wp=r2.u(0,TAU),ns=floor(1.22/lp),nv=max(7,floor(2*w/lp)),cp=cos(TAU*k/6),sn=sin(TAU*k/6),row=li*2+kind;
+      const spots=Array.from({length:kind?30:46},()=>[.16+.48*r2()**.9,r2.u(-.7,.7),r2.u(.01,.018)]);
+      for(let i=0;i<ns;i++)for(let j=0;j<nv;j++){
+        const s=i/(ns-1),v=-1+2*j/(nv-1),g=surf(s,v,w,wp);
+        let peak=0,ds=0,dv=0,sz=1;
+        for(const [a,b,c] of spots){const x=(s-a)*1.22/1.5,y=(v-b)*w,h=exp(-(x*x+y*y)/(c*c));if(h>peak){peak=h;ds=x;dv=y;sz=c}}
+        put([row,round(s*320),cp,sn,v*g.shape*w,g.lift+.014*peak,g.tv+.9*peak*dv/sz,g.ts+.9*peak*ds/sz],
+          mix(petalColor(s,v),[122,0,44],.92*min(1.25*peak,1)),1,R2(i,j));
+      }
+      /* قطرات الندى */
+      for(let q=0;q<4;q++){
+        const as=r2.u(.34,.9),av=r2.u(-.75,.75),rd=r2.u(.016,.034),n=max(5,floor(.068/(lp*.8))),g=surf(as,av,w,wp),base=petalColor(as,av),list=[];
+        for(const a of lin(-1,1,n))for(const b of lin(-1,1,n))if(hypot(a,b)<=1)list.push([a,b]);
+        list.forEach(([a,b],x)=>{
+          const h=sqrt(max(1-a*a-b*b,0));
+          put([row,round(clamp(as+a*rd/1.22)*320),cp,sn,av*g.shape*w+b*rd,g.lift+.008+.75*rd*h,1.1*b,1.1*a],
+            mul(mix(base,[255,250,255],.12+.5*ss(.2,1,-a)),.74+.26*h),8,(q*list.length+x)/(4*list.length));
+        });
+      }
+    }
+    seal({t:1,lily:li,axis:l.a,hid:-.75,c:add(l.o,mul(l.a,.45)),r:1.3});
+  });
+  /* الأسدية والمدقة */
+  const up=[0,1,0],st=sp*1.35;
+  for(let k=0;k<7;k++){
+    const a=TAU*(k+.5)/6,out=[cos(a),0,sin(a)],pistil=k==6,reach=pistil?.9:.72,spread=pistil?.14:.46;
+    const p=bez([mul(up,.05),add(mul(up,reach*.4),mul(out,.17*spread)),add(mul(up,reach*.8),mul(out,.38*spread)),add(mul(up,reach),mul(out,spread))],24),end=p[23];
+    tube(p,pistil?[.022,.018,.02]:[.018,.013,.009],st*.8,[224,226,172],2);
+    if(pistil){
+      const rr=rng(2);
+      for(let i=0;i<900;i++){const b=rr.v(),lb=1+.22*cos(3*atan2(b[2],b[0]));put([...add(end,[b[0]*.058*lb,b[1]*.035*lb,b[2]*.058*lb]),...b],[150,70,110],2,i*.618034%1)}
+    }else tube(lin(-1,1,14).map(t=>add(end,mul(cross(up,out),.1*t),mul(up,-.03*t*t))),[.016,.036,.04,.036,.016],st*.7,[164,60,16],2);
+  }
+  seal({t:2,c:[0,0,0],r:.7});
+  const stamen=chunks.pop();
+  L.forEach((l,li)=>chunks.push({...stamen,lily:li,axis:l.a,hid:-.75,c:add(l.o,mul(l.a,.45))}));
+  /* الفراشة */
+  const half=1.35/2,step=coarse/2*.75/half,blue=[92,70,62];
+  for(let x=-1.1;x<1.1;x+=step)if(x>0)for(let z=-1.1;z<1.1;z+=step){
+    const r=hypot(x,z),a=atan2(z,x)/RAD;
+    const lim=max(interp(a,[-12,2,22,42,58,72],[.4,.74,.96,1.08,.8,0]),interp(a,[-84,-70,-48,-28,-8,6],[0,.55,.8,.8,.66,0]));
+    if(r>=lim)continue;
+    const q=r/lim;
+    let c=mix([120,222,255],[26,120,246],ss(.1,.62,q));
+    c=mix(c,[22,34,84],ss(.8,.88,q));
+    c=mix(c,[230,240,255],ss(.9,.93,q)*(sin(a*.42)>.75));
+    wing.push([x*half,z*half,c]);
+  }
+  const H2=p=>mul(p,half);
+  tube([[0,0,-.52],[0,.02,0],[0,.02,.46]].map(H2),[.02,.06,.07,.1,.07,.05].map(v=>v*half),coarse*.3,blue,7);
+  for(const s of [-1,1])tube([[0,.03,.42],[s*.12,.12,.62],[s*.24,.16,.8]].map(H2),[.012],coarse*.3,blue,7);
+  body=buf;buf=[];ord=[];
+  const n=wing.length*2+body.length/12;
+  fly={t:3,n,d:new Float32Array(n*12)};
+}
+
+function path(t){
+  const ph=TAU*t/LOOP,e=max(0,-t/INTRO),o=ph-TAU*1.3*e**1.6;
+  return [2.3*sin(o)-5*e**7,2.15+.28*sin(2*ph+.6)+.1*sin(5*ph)-6.6*e**1.4,(1.9+.5*e)*cos(o)];
+}
+function pose(sec){
+  const beat=sin(30*TAU*sec/LOOP),a=(24+40*beat)*RAD,c=cos(a),s=sin(a);
+  const d=sub(path(sec+.04),path(sec-.04)),ahead=norm([d[0],d[1]*.6,d[2]]),side=norm(cross([-.15,1,.75],ahead));
+  const f=[side,cross(ahead,side),ahead],w=add(path(sec),[0,-.05*beat,0]);
+  let i=0;
+  const set=(p,n,col)=>fly.d.set([...add(tf(f,p),w),...tf(f,n),0,0,...col,7],12*i++);
+  for(const m of [1,-1])for(const [x,z,col] of wing)set([m*x*c,x*s,z],[-m*s,c,0],col);
+  for(let j=0;j<body.length;j+=12)set(body.slice(j,j+3),body.slice(j+3,j+6),body.slice(j+8,j+11));
+}
+
+/* ───── الرسم ───── */
+const cv=document.getElementById('c'),ctx=cv.getContext('2d'),$=id=>document.getElementById(id);
+const TK=[" "," "," ","~;","lily()","bloom{}lily()","i;","ij","01","(;)","rose()","rose(){}",";,","leaf;","leaf()",":;","wrap=","paper[]=","=-","bow()","ribbon[]","\\/","fly()","morpho{}","o","o","@"];
+const KEY=norm([-.5,.68,.54]),RIM=norm([.8,.35,.1]),SHINE=[0,.13,.25,.04,.12,.1,.38,.3,.2],AMB=[0,.5,.54,.46,.38,.6,.58,.66,.62];
+const cS=new Float32Array(18*321),cC=cS.slice(),cR=cS.slice(),cH=cS.slice();
+const knots=[0,.2,.4,.6,.8,1],curve=a=>lin(0,1,321).map(s=>interp(s,knots,a));
+const CL=curve([24,14,4,-4,-10,-15]),OP=[curve([22,38,56,76,108,158]),curve([26,43,64,88,124,176])];
+let W,H,cw,ch,cols,rows,focal,img,px,atlas={},near,col,cnt,spark,mat,PX,PY,PZ,DP,K,CI,PT,dots=[],detail=1,bloom=[],LA,LB,LC;
+
+function loc(c,j){
+  const d=c.d;
+  if(c.t==1){
+    const row=d[j],k=row*321+d[j+1],li=row>>1,R=cR[k]-d[j+5]*cC[k],ac=d[j+4]*(.55+.45*bloom[li]),z=L[li].size;
+    LA=(R*d[j+2]-ac*d[j+3])*z;LB=(cH[k]+d[j+5]*cS[k])*z;LC=(R*d[j+3]+ac*d[j+2])*z;
+  }else if(c.t==2){
+    const g=.35+.65*bloom[c.lily],z=L[c.lily].size;
+    LA=d[j]*g*g*z;LB=d[j+1]*g*z;LC=d[j+2]*g*g*z;
+  }else{LA=d[j];LB=d[j+1];LC=d[j+2]}
+}
+
+function init(){
+  const fit=min(innerWidth,innerHeight*9/16)*min(devicePixelRatio||1,2);
+  W=clamp(round(fit),540,1080);H=round(W*16/9);cv.width=W;cv.height=H;
+  const fs=max(8,round(10*W/1080)),font=`bold ${fs}px Consolas,"JetBrains Mono","Courier New",monospace`;
+  const a=document.createElement('canvas'),g=a.getContext('2d',{willReadFrequently:true});
+  g.font=font;cw=max(4,round(g.measureText('0').width));ch=round(fs*.95);a.width=cw;a.height=ch;
+  for(const c of new Set(TK.join(''))){
+    g.fillStyle='#000';g.fillRect(0,0,cw,ch);g.fillStyle='#fff';g.font=font;g.direction='ltr';g.textBaseline='middle';g.fillText(c,0,ch/2);
+    const d=g.getImageData(0,0,cw,ch).data;
+    atlas[c]=Float32Array.from({length:cw*ch},(_,i)=>.56+.44*d[i*4]/255);
+  }
+  cols=ceil(W/cw);rows=ceil(H/ch);focal=W*17/6.7;
+  const coarse=.8*cw/focal*17;
+  build(coarse/2.3,coarse);
+
+  /* توقيت ظهور كل نقطة ونقاط المقدمة الطائرة */
+  const r=rng(5),lily=m=>m==1||m==2||m==8;
+  let total=0;
+  for(const c of chunks){
+    c.a=new Float32Array(c.n);
+    for(let i=0;i<c.n;i++){
+      const m=c.d[i*12+11],h=clamp(((c.t?L[c.lily].o[1]:c.d[i*12+1])+5.2)/7);
+      c.a[i]=.22+clamp((m==5||m==6?.7*h:(lily(m)?.02:.05)+.8*h)+r.u(-.03,.03))*.76;
+      total+=lily(m)?2:1;
+    }
+  }
+  const share=40000*min(1,1.2*W/1080)/total;
+  const trail=lin(0,1,240).map(u=>{
+    const [x,y,z]=path((u-1)*INTRO),c=cos(PI/6),zm=focal/(17-y*.5-z*c);
+    return [W/2+zm*x,H/2-zm*(y*c-z*.5+1.05)];
+  });
+  for(const c of chunks)for(let i=0;i<c.n;i++)if(r()<share*(lily(c.d[i*12+11])?2:1)){
+    const p=trail[round(clamp(c.a[i]-.22)*239)];
+    dots.push({c,i,x:p[0]+r.n()*.022*W,y:p[1]+r.n()*.022*W,dx:r.n()*.1*W,dy:r.u(.02,.16)*W});
+  }
+  chunks.push(fly);
+  const N=chunks.reduce((s,c)=>s+c.n,0),cells=cols*rows;
+  PX=new Float32Array(N);PY=PX.slice();PZ=PX.slice();DP=PX.slice();K=new Int32Array(N);PT=K.slice();CI=new Uint16Array(N);
+  near=new Float32Array(cells);cnt=near.slice();spark=near.slice();col=new Float32Array(cells*3);mat=new Uint8Array(cells);
+  img=ctx.createImageData(W,H);px=new Uint32Array(img.data.buffer);
+}
+
+function render(secs){
+  const t=secs/INTRO,forming=t<1,ph=TAU*((((secs-INTRO)/LOOP)%1+1)%1),sec=forming?(t-1)*INTRO:ph*LOOP/TAU;
+  const yaw=ph+.62*sin(ph)+PI/6,cy=cos(yaw),sy=sin(yaw),cx=cos(PI/6),sx=.5;
+  const T=[cy,0,sy,sx*sy,cx,-sx*cy,-cx*sy,sx,cx*cy],V=[1,0,0,0,cx,-sx,0,sx,cx],Z=[0,0,0];
+  const cu=forming?0:ss(.16,.42,ph/TAU)*ss(.88,.62,ph/TAU),zoom=2.3**cu,sh=(1-1/zoom)/(1-1/2.3);
+  const hero=mv(T,add(L[1].o,mul(L[1].a,.45))),panx=hero[0]*sh,pany=-1.05*(1-sh)+hero[1]*sh;
+  bloom=L.map((l,i)=>ss(0,1,(t-.52)/.48*1.3-.3*(1-i/8))*(1-.05*(.5+.5*sin(2*ph+l.off))));
+  for(let row=0;row<18;row++){
+    let r=.05,h=0;
+    for(let i=0;i<321;i++){
+      const th=(CL[i]+(OP[row&1][i]-CL[i])*bloom[row>>1])*RAD,k=row*321+i,s=sin(th),c=cos(th);
+      r+=s*1.22/320;h+=c*1.22/320;cS[k]=s;cC[k]=c;cR[k]=max(r,.01);cH[k]=h;
+    }
+  }
+  pose(sec);
+  const F=L.map(l=>{const [a,b,c]=l.f.map(v=>mv(T,v));return [a[0],b[0],c[0],a[1],b[1],c[1],a[2],b[2],c[2]]});
+  const O=L.map(l=>mv(T,l.o));
+  const mOf=c=>c.t==0?T:c.t==3?V:F[c.lily],oOf=c=>c.t==1||c.t==2?O[c.lily]:Z;
+
+  /* المرحلة 1: الإسقاط وأقرب عمق لكل خلية */
+  let N=0;near.fill(99);
+  chunks.forEach((c,ci)=>{
+    if(c.t!=3){
+      const p=mv(T,c.c),s=focal*zoom/(17-p[2]),reach=c.r*s*1.15;
+      if(abs(s*(p[0]-panx))>=W/2+reach||abs(s*(p[1]-pany))>=H/2+reach)return;
+      if(!(mv(T,c.axis)[2]>c.hid||(forming&&c.paper)))return;
+    }
+    const n=c.t==3?c.n:ceil(c.n*min(1,.85*detail*(c.paper?2.25:1)*(zoom/2.3)**2)),m=mOf(c),o=oOf(c);
+    for(let i=0;i<n;i++){
+      if(forming&&c.t!=3&&c.a[i]>t)continue;
+      loc(c,i*12);
+      const x=m[0]*LA+m[1]*LB+m[2]*LC+o[0],y=m[3]*LA+m[4]*LB+m[5]*LC+o[1],z=m[6]*LA+m[7]*LB+m[8]*LC+o[2];
+      const s=focal*zoom/(17-z),u=floor((W/2+s*(x-panx))/cw),v=floor((H/2-s*(y-pany))/ch);
+      if(u<0||u>=cols||v<0||v>=rows)continue;
+      const k=v*cols+u;
+      PX[N]=x;PY[N]=y;PZ[N]=z;DP[N]=17-z;K[N]=k;CI[N]=ci;PT[N]=i;
+      if(DP[N]<near[k])near[k]=DP[N];
+      N++;
+    }
+  });
+
+  /* المرحلة 2: الإضاءة للنقاط الأمامية فقط */
+  col.fill(0);cnt.fill(0);spark.fill(0);mat.fill(0);
+  const tol=.04/sqrt(zoom);
+  for(let n=0;n<N;n++){
+    const k=K[n];
+    if(DP[n]>near[k]+tol)continue;
+    const c=chunks[CI[n]],i=PT[n],j=i*12,d=c.d,m=mOf(c),M=d[j+11];
+    let a,b,e;
+    if(c.t==1){
+      const q=d[j]*321+d[j+1],s=cS[q],co=cC[q],R=d[j+7]*s-co;
+      a=R*d[j+2]-d[j+6]*d[j+3];b=s+d[j+7]*co;e=R*d[j+3]+d[j+6]*d[j+2];
+    }else{a=d[j+3];b=d[j+4];e=d[j+5]}
+    let nx=m[0]*a+m[1]*b+m[2]*e,ny=m[3]*a+m[4]*b+m[5]*e,nz=m[6]*a+m[7]*b+m[8]*e,l=sqrt(nx*nx+ny*ny+nz*nz)||1;
+    nx/=l;ny/=l;nz/=l;
+    let vx=-PX[n],vy=-PY[n],vz=17-PZ[n];l=sqrt(vx*vx+vy*vy+vz*vz);vx/=l;vy/=l;vz/=l;
+    const face=nx*vx+ny*vy+nz*vz;
+    if(face<0){nx=-nx;ny=-ny;nz=-nz}
+    const dif=max((nx*KEY[0]+ny*KEY[1]+nz*KEY[2]+.35)/1.35,0),rim=max(nx*RIM[0]+ny*RIM[1]+nz*RIM[2],0)*(1-abs(face))*(1-abs(face));
+    const hx=KEY[0]+vx,hy=KEY[1]+vy,hz=KEY[2]+vz,mir=max((nx*hx+ny*hy+nz*hz)/(sqrt(hx*hx+hy*hy+hz*hz)||1),0);
+    const light=AMB[M]+(1.1-AMB[M])*dif+.3*rim,m8=mir*mir*mir*mir*mir*mir*mir*mir,spec=SHINE[M]?255*SHINE[M]*m8*m8*m8:0;
+    let r=d[j+8]*light,g=d[j+9]*light,bl=d[j+10]*light;
+    if(M==1||M==8){const s=clamp(1.05-light,0,.5)*2;r*=1+s*(236/255-1);g*=1+s*(128/255-1);bl*=1+s*(184/255-1)}
+    r+=spec;g+=spec;bl+=spec;
+    if(forming&&c.t!=3){const f=.7*exp(-(t-c.a[i])*INTRO/.14);r+=(255-r)*f;g+=(244-g)*f;bl+=(248-bl)*f}
+    col[k*3]+=r;col[k*3+1]+=g;col[k*3+2]+=bl;cnt[k]++;
+    if(M==8){const gl=ss(.9,.985,mir);if(gl>.2&&gl>spark[k])spark[k]=gl}
+    if(DP[n]==near[k])mat[k]=M;
+  }
+
+  /* الحدود واللمعان وسد الفجوات */
+  const cells=cols*rows,at=k=>k<0||k>=cells?99:near[k];
+  for(let k=0;k<cells;k++){
+    if(!cnt[k])continue;
+    const u=k%cols,closest=min(at(k-cols),at(k+cols),u?at(k-1):99,u<cols-1?at(k+1):99);
+    const f=(1-.55*ss(.1,.5,near[k]-closest))*1.22/cnt[k],s=spark[k];
+    for(let q=0;q<3;q++){const v=col[k*3+q]*f;col[k*3+q]=v+(255-v)*s}
+    if(s>.45)mat[k]=8;
+  }
+  for(let it=0;it<2;it++)for(const step of [1,cols]){
+    const src=near.slice();
+    for(let k=cols;k<cells-cols;k++){
+      const a=src[k-step],b=src[k+step],hi=max(a,b);
+      if(src[k]>hi+.09&&abs(a-b)<.16&&hi<99){
+        for(let q=0;q<3;q++)col[k*3+q]=.5*(col[(k-step)*3+q]+col[(k+step)*3+q]);
+        mat[k]=mat[k-step];near[k]=hi;
+      }
+    }
+  }
+
+  /* الحروف */
+  px.fill(0xff050505);
+  let letters=0;
+  for(let v=0;v<rows;v++){
+    const fade=1-.92*cu*ss(.76,.93,(v+.5)/rows);
+    for(let u=0;u<cols;u++){
+      const k=v*cols+u,r=min(255,col[k*3]*fade),g=min(255,col[k*3+1]*fade),b=min(255,col[k*3+2]*fade),light=.3*r+.59*g+.11*b;
+      if(light<6)continue;
+      const tok=TK[mat[k]*3+(light>52)+(light>118)],c=tok[(u+5*v)%tok.length];
+      if(c!==' ')letters++;
+      const gl=atlas[c];
+      for(let y=0;y<ch&&v*ch+y<H;y++)for(let x=0;x<cw&&u*cw+x<W;x++){
+        const a=gl[y*cw+x];
+        px[(v*ch+y)*W+u*cw+x]=0xff000000|max(5,b*a)<<16|max(5,g*a)<<8|max(5,r*a);
+      }
+    }
+  }
+
+  /* نقاط المقدمة */
+  if(forming){
+    const size=max(1,round(2.6*W/1080));
+    for(const q of dots){
+      const p=1+(t-q.c.a[q.i])/.22;
+      if(p<=0||p>=1)continue;
+      const j=q.i*12,d=q.c.d,m=mOf(q.c),o=oOf(q.c);
+      loc(q.c,j);
+      const x=m[0]*LA+m[1]*LB+m[2]*LC+o[0],y=m[3]*LA+m[4]*LB+m[5]*LC+o[1],z=m[6]*LA+m[7]*LB+m[8]*LC+o[2];
+      const s=focal*zoom/(17-z),e=ss(0,1,p),wob=sin(PI*p);
+      const X=round(q.x*(1-e)+(W/2+s*(x-panx))*e+q.dx*wob),Y=round(q.y*(1-e)+(H/2-s*(y-pany))*e+q.dy*wob);
+      if(X<0||Y<0||X>=W-size||Y>=H-size)continue;
+      const boost=max(1,185/max(d[j+8],d[j+9],d[j+10],1)),f=.85*(1-p)**1.5;
+      const [r,g,b]=[150,226,255].map((v,n)=>{const own=d[j+8+n]*boost;return clamp(own+(v-own)*f,0,255)|0});
+      for(let a=0;a<size;a++)for(let e2=0;e2<size;e2++)px[(Y+e2)*W+X+a]=0xff000000|b<<16|g<<8|r;
+    }
+  }
+  ctx.putImageData(img,0,0);
+
+  /* معلومات أسفل الشاشة */
+  const k=W/1080,fs=max(11,round(25*k)),mg=round(56*k),lh=round(fs*1.5);
+  ctx.font=`${fs}px Consolas,"Courier New",monospace`;ctx.direction='ltr';ctx.textAlign='left';ctx.textBaseline='top';
+  const deg=((yaw/RAD)%360).toFixed(2).padStart(6,'0'),mean=round(bloom.reduce((a,b)=>a+b)/bloom.length*100);
+  [USERNAME,`rotation ${deg}°   bloom ${mean}%`,`letters ${letters.toLocaleString('en-US')}`].forEach((s,i)=>{
+    ctx.fillStyle=i?'#828282':'#bebebe';ctx.fillText(s,mg,H-mg-lh*(3-i));
+  });
+}
+
+/* ───── الموسيقى: تُولَّد بالكود، بدون ملفات صوت ───── */
+let AC,bus,master,timer,muted=false;
+const hz=m=>440*2**((m-69)/12);
+function pad(m,t,dur,vol,att){
+  const g=AC.createGain(),f=AC.createBiquadFilter();
+  f.type='lowpass';f.frequency.value=m<45?500:1300;
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+att);g.gain.setTargetAtTime(0,t+dur,.9);
+  f.connect(g);g.connect(bus);
+  for(const d of [-8,8]){const o=AC.createOscillator();o.type='sawtooth';o.frequency.value=hz(m);o.detune.value=d;o.connect(f);o.start(t);o.stop(t+dur+6)}
+}
+function bell(m,t,vol){
+  for(const [k,v,r] of [[1,1,.5],[2.01,.35,.2],[3.98,.12,.1]]){
+    const o=AC.createOscillator(),g=AC.createGain();
+    o.frequency.value=hz(m)*k;
+    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol*v,t+.01);g.gain.setTargetAtTime(0,t+.02,r);
+    o.connect(g);g.connect(bus);o.start(t);o.stop(t+r*8);
+  }
+}
+const CH=[[38,50,57,64,66],[35,47,54,57,62],[43,50,54,59,62],[45,52,57,61,64]];
+function cycle(t){
+  CH.forEach((c,i)=>{
+    const s=t+i*2.75;
+    c.forEach(m=>pad(m,s,2.75,m<45?.07:.04,.9));
+    [2,3,4,3].forEach((k,n)=>bell(c[k]+12,s+n*.6875,.045));
+  });
+}
+function intro(t){
+  /* تجمّع الجزيئات: طنين عميق يتصاعد + نغمات جرس تتسارع + ضجيج صاعد */
+  [26,38,45].forEach(m=>pad(m,t,4,.08,3.9));
+  for(let i=0;i<20;i++)bell(50+[0,2,4,7,9][i%5]+12*floor(i/5),t+.2+3.5*(i/20)**.8,.08*(1-i/40));
+  const nb=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate),nd=nb.getChannelData(0);
+  for(let i=0;i<nd.length;i++)nd[i]=Math.random()*2-1;
+  const ns=AC.createBufferSource(),nf=AC.createBiquadFilter(),ng=AC.createGain();
+  ns.buffer=nb;ns.loop=true;nf.type='bandpass';nf.Q.value=1.2;
+  nf.frequency.setValueAtTime(250,t);nf.frequency.exponentialRampToValueAtTime(7000,t+4);
+  ng.gain.setValueAtTime(0,t);ng.gain.linearRampToValueAtTime(.14,t+3.9);ng.gain.linearRampToValueAtTime(0,t+4.35);
+  ns.connect(nf);nf.connect(ng);ng.connect(bus);ns.start(t);ns.stop(t+4.4);
+  /* تفتّح الزنابق: وتر واسع يتضخم من 2.08 إلى 4 ثوانٍ */
+  [50,57,62,64,66,69,74].forEach(m=>pad(m,t+2.08,1.9,.035,1.85));
+  /* اكتمال التفتح: ضربة عميقة ولمعة */
+  const o=AC.createOscillator(),g=AC.createGain();
+  o.frequency.setValueAtTime(110,t+4);o.frequency.exponentialRampToValueAtTime(37,t+5);
+  g.gain.setValueAtTime(0,t+4);g.gain.linearRampToValueAtTime(.45,t+4.04);g.gain.setTargetAtTime(0,t+4.1,.8);
+  o.connect(g);g.connect(bus);o.start(t+4);o.stop(t+8);
+  [74,81,86].forEach((m,i)=>bell(m,t+4+i*.12,.07));
+}
+let MUS;
+/* تُحسب الموسيقى كلها مرة واحدة قبل البدء، ثم تُشغَّل كتسجيل جاهز: لا حسابات صوت أثناء الرسم */
+async function prepareMusic(){
+  const SR=44100,OAC=window.OfflineAudioContext||window.webkitOfflineAudioContext,off=new OAC(2,SR*26,SR);
+  AC=off;bus=off.createGain();
+  const rv=off.createConvolver(),send=off.createGain(),len=SR*3,ir=off.createBuffer(2,len,SR);
+  for(let c=0;c<2;c++){const d=ir.getChannelData(c);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*(1-i/len)**3}
+  rv.buffer=ir;send.gain.value=.45;
+  bus.connect(off.destination);bus.connect(send);send.connect(rv);rv.connect(off.destination);
+  intro(0);cycle(INTRO);cycle(INTRO+LOOP);
+  AC=null;
+  MUS=await off.startRendering();
+  for(let c=0;c<2;c++){const d=MUS.getChannelData(c);for(let i=0;i<d.length;i++)d[i]=Math.tanh(1.1*d[i])}
+}
+function stopMusic(){try{if(AC)AC.close()}catch(e){}AC=null}
+function startMusic(){
+  stopMusic();
+  if(!MUS)return;
+  AC=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'playback'});
+  if(AC.resume)AC.resume();
+  master=AC.createGain();master.gain.value=muted?0:.8;
+  const src=AC.createBufferSource();
+  src.buffer=MUS;src.loop=true;src.loopStart=INTRO+LOOP;src.loopEnd=INTRO+2*LOOP;
+  src.connect(master);master.connect(AC.destination);src.start();
+}
+
+/* ───── التحكم: اختصارات الكيبورد فقط (مسافة، R، S، F، M) ───── */
+let secs=0,last=0,paused=false,dirty=true,started=false,rec=null,cancelled=false;
+const gate=$('gate');
+function begin(){secs=0;paused=false;dirty=true;startMusic()}
+function toggle(){if(rec)return;paused=!paused;if(AC)paused?AC.suspend():AC.resume()}
+function record(){
+  if(rec){cancelled=true;if(rec.state!='inactive')rec.stop();return}
+  if(!window.MediaRecorder||!cv.captureStream)return;
+  begin();
+  const ms=cv.captureStream(30),dest=AC.createMediaStreamDestination();
+  master.connect(dest);ms.addTrack(dest.stream.getAudioTracks()[0]);
+  const type=['video/mp4','video/webm;codecs=vp9,opus','video/webm'].find(m=>MediaRecorder.isTypeSupported(m)),parts=[];
+  rec=new MediaRecorder(ms,{mimeType:type,videoBitsPerSecond:12e6});
+  rec.ondataavailable=e=>parts.push(e.data);
+  rec.onstop=()=>{
+    if(!cancelled){
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(new Blob(parts,{type}));
+      a.download='lily_bouquet.'+(type.includes('mp4')?'mp4':'webm');
+      a.click();
+    }
+    rec=null;
+  };
+  cancelled=false;rec.start();
+}
+function full(){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.()}
+function loop(now){
+  requestAnimationFrame(loop);
+  const dt=(now-last)/1000;
+  if(dt<.031)return;
+  last=now;
+  if(paused&&!dirty)return;
+  if(!paused&&!dirty)secs+=min(dt,.1);
+  dirty=false;
+  const start=performance.now();
+  render(secs);
+  detail=clamp(detail*(performance.now()-start>28?.9:1.02),.45,1);
+  if(rec&&rec.state=='recording'&&secs>=INTRO+LOOP)rec.stop();
+}
+gate.onclick=()=>{gate.remove();started=true;begin();requestAnimationFrame(loop)};
+addEventListener('keydown',e=>{
+  if(!started||e.repeat)return;
+  if(e.code=='Space'){e.preventDefault();toggle()}
+  else if(e.code=='KeyR'&&!rec)begin();
+  else if(e.code=='KeyS')record();
+  else if(e.code=='KeyF')full();
+  else if(e.code=='KeyM'){muted=!muted;if(master)master.gain.value=muted?0:.8}
+  else if(e.code=='Escape'&&rec)record();
+});
+setTimeout(async()=>{
+  try{
+    init();
+    $('msg').textContent='جارٍ تحضير الموسيقى…';
+    try{await prepareMusic()}catch(e){AC=null}
+    $('msg').remove();gate.style.display='flex';gate.focus();
+  }catch(err){$('msg').textContent='تعذّر تشغيل الرسم: '+err.message}
+},60);
+</script>
+</body>
+</html>
